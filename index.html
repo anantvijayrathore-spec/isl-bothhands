@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8">
+  <title>ISL Alphabet Recognizer (Both Hands)</title>
+  <style>
+    body { font-family: sans-serif; text-align: center; }
+    video, canvas { border: 1px solid #ccc; }
+    #output { font-size: 2em; margin-top: 10px; }
+  </style>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js"></script>
+</head>
+<body>
+  <h1>ISL Alphabet Recognizer (Both Hands)</h1>
+  <video id="video" width="640" height="480" autoplay muted playsinline></video>
+  <canvas id="canvas" width="640" height="480"></canvas>
+  <br>
+  <label>Select Letter:</label>
+  <select id="letterSelect"></select>
+  <button id="recordBtn">Record Template</button>
+  <div id="output">Recognized: -</div>
+  <div style="margin-top:20px;font-size:12px;">Created by Riverside</div>
+
+  <script>
+    const videoEl = document.getElementById('video');
+    const canvasEl = document.getElementById('canvas');
+    const ctx = canvasEl.getContext('2d');
+    const outputEl = document.getElementById('output');
+    const recordBtn = document.getElementById('recordBtn');
+    const letterSelect = document.getElementById('letterSelect');
+
+    const letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("");
+    letters.forEach(l => {
+      const opt = document.createElement('option');
+      opt.value = l; opt.textContent = l;
+      letterSelect.appendChild(opt);
+    });
+
+    let glossary = JSON.parse(localStorage.getItem('isl_templates_both') || '{}');
+
+    function saveGlossary() {
+      localStorage.setItem('isl_templates_both', JSON.stringify(glossary));
+    }
+
+    function normalizeLandmarks(landmarks) {
+      const xs = landmarks.map(p => p.x);
+      const ys = landmarks.map(p => p.y);
+      const minX = Math.min(...xs), minY = Math.min(...ys);
+      const maxX = Math.max(...xs), maxY = Math.max(...ys);
+      const scale = Math.max(maxX - minX, maxY - minY);
+      return landmarks.map(p => ({
+        x: (p.x - minX) / scale,
+        y: (p.y - minY) / scale
+      }));
+    }
+
+    function compareLandmarks(a, b) {
+      if (a.length !== b.length) return Infinity;
+      let sum = 0;
+      for (let i = 0; i < a.length; i++) {
+        sum += Math.hypot(a[i].x - b[i].x, a[i].y - b[i].y);
+      }
+      return sum / a.length;
+    }
+
+    function mergeBothHandsLandmarks(handsArray) {
+      // Flatten the two hands landmarks into one array; if only one hand present, return that
+      let merged = [];
+      handsArray.forEach(lms => { merged = merged.concat(lms); });
+      return merged;
+    }
+
+    recordBtn.onclick = () => {
+      if (lastBothHands) {
+        const letter = letterSelect.value;
+        glossary[letter] = glossary[letter] || [];
+        glossary[letter].push(normalizeLandmarks(lastBothHands));
+        saveGlossary();
+        alert(`Recorded template for ${letter}`);
+      }
+    };
+
+    let lastBothHands = null;
+
+    function onResults(results) {
+      ctx.save();
+      ctx.clearRect(0, 0, canvasEl.width, canvasEl.height);
+      ctx.drawImage(results.image, 0, 0, canvasEl.width, canvasEl.height);
+      if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+        // draw each hand
+        results.multiHandLandmarks.forEach(lms => {
+          drawConnectors(ctx, lms, HAND_CONNECTIONS, {color: '#00FF00', lineWidth: 2});
+          drawLandmarks(ctx, lms, {color: '#FF0000', lineWidth: 1});
+        });
+        // merge both hands landmarks into single sequence
+        lastBothHands = mergeBothHandsLandmarks(results.multiHandLandmarks);
+        const norm = normalizeLandmarks(lastBothHands);
+        let bestLetter = '-', bestDist = Infinity;
+        for (const [letter, templates] of Object.entries(glossary)) {
+          for (const tpl of templates) {
+            const dist = compareLandmarks(norm, tpl);
+            if (dist < bestDist) {
+              bestDist = dist;
+              bestLetter = letter;
+            }
+          }
+        }
+        if (bestLetter !== '-') outputEl.textContent = `Recognized: ${bestLetter}`;
+      }
+      ctx.restore();
+    }
+
+    const hands = new Hands({locateFile: file => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`});
+    hands.setOptions({
+      maxNumHands: 2,
+      modelComplexity: 1,
+      minDetectionConfidence: 0.5,
+      minTrackingConfidence: 0.5
+    });
+    hands.onResults(onResults);
+
+    const camera = new Camera(videoEl, {
+      onFrame: async () => { await hands.send({image: videoEl}); },
+      width: 640, height: 480
+    });
+    camera.start();
+  </script>
+</body>
+</html>
